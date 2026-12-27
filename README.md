@@ -18,6 +18,7 @@ python main.py "https://www.youtube.com/watch?v=VIDEO_ID"
 - Saves plain text, timestamped segments and video metadata as separate files
 - Accepts `watch`, `youtu.be`, `shorts`, `embed` and `live` URLs
 - Caches audio by video ID, so different URLs for the same video share one download
+- Fetches the video information once and reuses it for the download
 - Uses the language reported by YouTube when there is one, and detects it otherwise
 - Skips silence with voice activity detection when running locally
 - Shows progress bars for the download and the local transcription
@@ -220,7 +221,7 @@ flowchart LR
 
 `TranscriptService` runs these steps in order. The transcriber is created only when it is needed, so reusing a transcript never loads the Whisper model.
 
-- Python: [`main.py`](main.py), [`service.py`](youtube_transcript_cli/service.py), [`transcript_store.py`](youtube_transcript_cli/transcript_store.py), [`models.py`](youtube_transcript_cli/models.py)
+- Python: [`main.py`](main.py), [`service.py`](youtube_transcript_cli/service.py), [`transcript_store.py`](youtube_transcript_cli/transcript_store.py), [`paths.py`](youtube_transcript_cli/paths.py), [`models.py`](youtube_transcript_cli/models.py)
 
 ## URL Parsing
 
@@ -240,7 +241,15 @@ When a watch URL also contains a playlist, only that one video is processed.
 
 ## Audio Download and Cache
 
-yt-dlp downloads the best available audio, and FFmpeg extracts it as `source.m4a`. The audio and the transcript are cached separately.
+yt-dlp downloads the best available audio, and FFmpeg extracts it as `source.m4a`. The video information fetched in the first step is passed to the download, so YouTube is not queried twice. If that information no longer works, it is fetched again.
+
+```python
+ydl.process_ie_result(
+    ydl.sanitize_info(info, remove_private_keys=True), download=True
+)
+```
+
+The audio and the transcript are cached separately.
 
 | Command | Audio | Transcript |
 | --- | --- | --- |
@@ -249,7 +258,7 @@ yt-dlp downloads the best available audio, and FFmpeg extracts it as `source.m4a
 | `--force-download` | Downloaded again | Created again |
 | `--force-download --no-force-transcribe` | Downloaded again | Reused |
 
-A transcript is reused only when both `transcript.txt` and `segments.json` exist. The cache does not record which backend or model was requested, so keep the default when you compare models.
+A transcript is reused only when both `transcript.txt` and `segments.json` exist. With `--no-force-transcribe`, the tool finishes without any network access when the audio and all three result files exist. The cache does not record which backend or model was requested, so keep the default when you compare models.
 
 - Python: [`audio_cache_manager.py`](youtube_transcript_cli/audio_cache_manager.py)
 
@@ -258,12 +267,12 @@ A transcript is reused only when both `transcript.txt` and `segments.json` exist
 faster-whisper runs on the CPU with `int8` precision by default. Voice activity detection removes silent parts before transcription.
 
 ```python
-segments_iter, info = model.transcribe(
-    str(audio_path),
-    language=language,
-    vad_filter=True,
+raw_segments, info = model.transcribe(
+    str(audio_path), language=language, vad_filter=True
 )
 ```
+
+YouTube sometimes reports a regional language code such as `en-US`. Only the language part is passed to the model, and unsupported languages are left to automatic detection.
 
 Segments arrive one at a time, and the progress bar advances to the end time of each one.
 
@@ -278,7 +287,6 @@ request: dict[str, Any] = {
     "model": self.model,
     "response_format": "verbose_json",
     "timestamp_granularities": ["segment"],
-    "file": None,
 }
 ```
 
@@ -301,7 +309,7 @@ class MyTranscriber(Transcriber):
         )
 ```
 
-Add its name to the choices of `--transcriber` in [`main.py`](main.py) and create it there. The download, cache and output code stay the same.
+Add its name to the choices of `--transcriber` in [`main.py`](main.py) and create it in `build_service`. The download, cache and output code stay the same.
 
 ## Troubleshooting
 
@@ -326,6 +334,10 @@ Add its name to the choices of `--transcriber` in [`main.py`](main.py) and creat
 | [`youtube_transcript_cli/audio_cache_manager.py`](youtube_transcript_cli/audio_cache_manager.py) | Audio download and cache |
 | [`youtube_transcript_cli/transcriber.py`](youtube_transcript_cli/transcriber.py) | Transcription backends |
 | [`youtube_transcript_cli/transcript_store.py`](youtube_transcript_cli/transcript_store.py) | Saves the results |
+| [`youtube_transcript_cli/paths.py`](youtube_transcript_cli/paths.py) | Output file locations |
+| [`youtube_transcript_cli/progress.py`](youtube_transcript_cli/progress.py) | Progress bar |
 | [`youtube_transcript_cli/models.py`](youtube_transcript_cli/models.py) | Shared data classes |
 | [`youtube_transcript_cli/exceptions.py`](youtube_transcript_cli/exceptions.py) | Error types |
 | `data/` | Results, created on the first run and ignored by Git |
+
+Code comments are written in Japanese.
