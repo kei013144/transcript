@@ -1,4 +1,4 @@
-"""Audio cache handling and YouTube audio download."""
+"""音声のダウンロードとキャッシュ管理。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from .progress import ProgressBar
 
 
 class AudioCacheManager:
-    """Manage cached audio files keyed by YouTube video_id."""
+    """video_id ごとに音声をキャッシュする。"""
 
     def __init__(
         self,
@@ -30,31 +30,38 @@ class AudioCacheManager:
     def get_or_download_audio(
         self, url: str, video_id: str, force_download: bool = False
     ) -> tuple[Path, bool]:
-        """
-        Return cached audio when available.
-
-        Returns:
-            tuple[path, downloaded_now]
-        """
+        """音声のパスと、今回ダウンロードしたかどうかを返す。"""
         paths = VideoPaths(self.output_root, video_id)
-        paths.audio_dir.mkdir(parents=True, exist_ok=True)
-        target_path = paths.audio
 
-        if target_path.exists() and not force_download:
-            self.logger.info("Audio cache hit: %s", target_path)
-            return target_path, False
+        if paths.audio.exists() and not force_download:
+            self.logger.info("Audio cache hit: %s", paths.audio)
+            return paths.audio, False
 
-        if force_download and target_path.exists():
-            target_path.unlink(missing_ok=True)
-
-        self.logger.info("Downloading audio with yt-dlp for video_id=%s", video_id)
+        # 既存の音声を消す前に、変換に必要な ffmpeg があることを確かめる
         if which("ffmpeg") is None:
             raise AudioDownloadError(
                 "ffmpeg not found in PATH. Install ffmpeg before downloading audio."
             )
 
-        outtmpl = str(paths.audio_dir / "source.%(ext)s")
+        self.logger.info("Downloading audio with yt-dlp for video_id=%s", video_id)
+        paths.audio_dir.mkdir(parents=True, exist_ok=True)
+        # 同名のファイルが残っていると、yt-dlp はダウンロードを省略してしまう
+        paths.audio.unlink(missing_ok=True)
 
+        try:
+            self._download(url, paths.audio_dir)
+        except Exception as exc:
+            raise AudioDownloadError(
+                "Audio download failed. Ensure yt-dlp and ffmpeg are installed."
+            ) from exc
+
+        if not paths.audio.exists():
+            raise AudioDownloadError(
+                f"Download completed but expected audio file was not found: {paths.audio}"
+            )
+        return paths.audio, True
+
+    def _download(self, url: str, audio_dir: Path) -> None:
         def on_progress(status: dict[str, Any]) -> None:
             if status.get("status") == "downloading":
                 total = status.get("total_bytes") or status.get("total_bytes_estimate")
@@ -63,9 +70,9 @@ class AudioCacheManager:
                 # このあと ffmpeg による音声の抽出が続く
                 progress.complete("Processing audio")
 
-        ydl_opts = {
+        options = {
             "format": "bestaudio/best",
-            "outtmpl": outtmpl,
+            "outtmpl": str(audio_dir / "source.%(ext)s"),
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
@@ -79,27 +86,10 @@ class AudioCacheManager:
             "progress_hooks": [on_progress],
         }
 
-        try:
-            with (
-                ProgressBar(
-                    "Downloading audio", "B", unit_scale=True, enabled=self.show_progress
-                ) as progress,
-                yt_dlp.YoutubeDL(ydl_opts) as ydl,
-            ):
-                ydl.download([url])
-        except Exception as exc:  # pragma: no cover - external dependency errors
-            raise AudioDownloadError(
-                "Audio download failed. Ensure yt-dlp and ffmpeg are installed."
-            ) from exc
-
-        if target_path.exists():
-            return target_path, True
-
-        candidates = sorted(paths.audio_dir.glob("source.*"))
-        if len(candidates) == 1 and candidates[0].suffix.lower() == ".m4a":
-            candidates[0].replace(target_path)
-            return target_path, True
-
-        raise AudioDownloadError(
-            f"Download completed but expected audio file was not found: {target_path}"
-        )
+        with (
+            ProgressBar(
+                "Downloading audio", "B", unit_scale=True, enabled=self.show_progress
+            ) as progress,
+            yt_dlp.YoutubeDL(options) as ydl,
+        ):
+            ydl.download([url])
