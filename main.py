@@ -1,4 +1,4 @@
-"""CLI entrypoint for YouTube transcript generation."""
+"""YouTube 文字起こし CLI のエントリーポイント。"""
 
 from __future__ import annotations
 
@@ -6,6 +6,12 @@ import argparse
 import logging
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from youtube_transcript_cli.exceptions import TranscriptCliError
+
+if TYPE_CHECKING:
+    from youtube_transcript_cli.service import TranscriptService
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -78,58 +84,58 @@ def build_parser() -> argparse.ArgumentParser:
 
 def configure_logging(log_level: str) -> None:
     logging.basicConfig(
-        level=getattr(logging, log_level.upper(), logging.INFO),
+        level=log_level,
         format="%(asctime)s %(levelname)s %(name)s - %(message)s",
     )
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    configure_logging(args.log_level)
-    logger = logging.getLogger("youtube-transcript-cli")
-
-    try:
-        from youtube_transcript_cli.audio_cache_manager import AudioCacheManager
-        from youtube_transcript_cli.exceptions import TranscriptCliError
-        from youtube_transcript_cli.service import TranscriptService
-        from youtube_transcript_cli.transcriber import (
-            FasterWhisperTranscriber,
-            OpenAITranscriber,
-        )
-        from youtube_transcript_cli.transcript_store import TranscriptStore
-        from youtube_transcript_cli.youtube_resolver import YouTubeResolver
-    except ModuleNotFoundError as exc:
-        logger.error(
-            "Missing dependency: %s. Run `pip install -r requirements.txt`.",
-            exc.name,
-        )
-        return 1
-
-    resolver = YouTubeResolver()
-    audio_cache = AudioCacheManager(
-        output_root=args.output_root,
-        logger=logger,
-        show_progress=args.progress,
+def build_service(args: argparse.Namespace, logger: logging.Logger) -> TranscriptService:
+    """オプションに合わせて各部品を組み立てる。"""
+    # 依存パッケージがなくても --help を使えるよう、ここで読み込む
+    from youtube_transcript_cli.audio_cache_manager import AudioCacheManager
+    from youtube_transcript_cli.service import TranscriptService
+    from youtube_transcript_cli.transcriber import (
+        FasterWhisperTranscriber,
+        OpenAITranscriber,
+        Transcriber,
     )
-    transcript_store = TranscriptStore(output_root=args.output_root)
-    if args.transcriber == "openai":
-        transcriber_factory = lambda: OpenAITranscriber(model=args.openai_model)
-    else:
-        transcriber_factory = lambda: FasterWhisperTranscriber(
+    from youtube_transcript_cli.transcript_store import TranscriptStore
+    from youtube_transcript_cli.youtube_resolver import YouTubeResolver
+
+    def create_transcriber() -> Transcriber:
+        if args.transcriber == "openai":
+            return OpenAITranscriber(model=args.openai_model)
+        return FasterWhisperTranscriber(
             model_size=args.whisper_model,
             device=args.whisper_device,
             compute_type=args.whisper_compute_type,
             show_progress=args.progress,
         )
 
-    service = TranscriptService(
-        resolver=resolver,
-        audio_cache=audio_cache,
-        transcript_store=transcript_store,
-        transcriber_factory=transcriber_factory,
+    return TranscriptService(
+        resolver=YouTubeResolver(),
+        audio_cache=AudioCacheManager(
+            output_root=args.output_root, logger=logger, show_progress=args.progress
+        ),
+        transcript_store=TranscriptStore(output_root=args.output_root),
+        transcriber_factory=create_transcriber,
         logger=logger,
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    configure_logging(args.log_level)
+    logger = logging.getLogger("youtube-transcript-cli")
+
+    try:
+        service = build_service(args, logger)
+    except ModuleNotFoundError as exc:
+        logger.error(
+            "Missing dependency: %s. Run `pip install -r requirements.txt`.",
+            exc.name,
+        )
+        return 1
 
     try:
         result = service.run(
@@ -145,11 +151,8 @@ def main(argv: list[str] | None = None) -> int:
         logger.exception("Unexpected error occurred.")
         return 1
 
-    print(f"video_id={result['video_id']}")
-    print(f"audio_path={result['audio_path']}")
-    print(f"transcript_path={result['transcript_path']}")
-    print(f"segments_path={result['segments_path']}")
-    print(f"metadata_path={result['metadata_path']}")
+    for key, value in result.items():
+        print(f"{key}={value}")
     return 0
 
 
