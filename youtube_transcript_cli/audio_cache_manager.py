@@ -84,6 +84,8 @@ class AudioCacheManager:
             "outtmpl": str(audio_dir / "source.%(ext)s"),
             "quiet": True,
             "no_warnings": True,
+            # yt-dlp 自身の進捗は標準出力に混ざるため止め、ProgressBar だけを使う
+            "noprogress": True,
             "noplaylist": True,
             "postprocessors": [
                 {
