@@ -36,3 +36,8 @@ class VideoPaths:
     @property
     def metadata(self) -> Path:
         return self.transcript_dir / "metadata.json"
+
+    def is_complete(self) -> bool:
+        """音声と文字起こし結果がすべて揃っているか。"""
+        files = (self.audio, self.transcript, self.segments, self.metadata)
+        return all(path.exists() for path in files)

@@ -40,6 +40,13 @@ class TranscriptService:
         force_transcribe: bool = False,
         prefer_captions: bool = False,
     ) -> dict[str, str]:
+        if not force_download and not force_transcribe:
+            # すべて揃っていれば、YouTube に問い合わせずに終える
+            cached = self.transcript_store.paths(self.resolver.extract_video_id(url))
+            if cached.is_complete():
+                self.logger.info("All files are cached: %s", cached.transcript_dir)
+                return _build_output(cached)
+
         video = self.resolver.fetch_metadata(url)
         paths = self.transcript_store.paths(video.video_id)
 
