@@ -39,7 +39,9 @@ class OpenAITranscriber(Transcriber):
             "response_format": "verbose_json",
             "timestamp_granularities": ["segment"],
         }
-        if language:
+        # API が受け付けるのは2文字の言語コード。それ以外は自動判定に任せる
+        language = _base_language(language)
+        if language and len(language) == 2:
             request["language"] = language
 
         try:
@@ -103,6 +105,11 @@ class FasterWhisperTranscriber(Transcriber):
         _require_audio(audio_path)
         model = self._get_model()
 
+        language = _base_language(language)
+        if language not in model.supported_languages:
+            # 未対応のコードを渡すとエラーになるため、自動判定に任せる
+            language = None
+
         segments: list[Segment] = []
         try:
             # raw_segments はジェネレーターで、読み進めた分だけ文字起こしが進む
@@ -152,6 +159,11 @@ class FasterWhisperTranscriber(Transcriber):
 def _require_audio(audio_path: Path) -> None:
     if not audio_path.exists():
         raise TranscriptionError(f"Audio file does not exist: {audio_path}")
+
+
+def _base_language(language: str | None) -> str | None:
+    """YouTube の "en-US" のような表記から、言語部分の "en" だけを取り出す。"""
+    return language.split("-")[0].lower() if language else None
 
 
 def _build_result(
