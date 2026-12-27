@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 
@@ -39,4 +39,6 @@ class VideoMetadata:
     uploader: str | None
     upload_date: str | None
     language: str | None
+    # yt-dlp の取得結果。ダウンロード時に再利用する
+    raw_info: dict[str, Any] | None = field(default=None, repr=False)
 

@@ -52,7 +52,10 @@ class TranscriptService:
             video_id = video.video_id
 
         audio_path, audio_downloaded_now = self.audio_cache.get_or_download_audio(
-            url=url, video_id=video_id, force_download=force_download
+            url=url,
+            video_id=video_id,
+            force_download=force_download,
+            info=video.raw_info,
         )
 
         paths = self.transcript_store.paths(video_id)

@@ -28,9 +28,16 @@ class AudioCacheManager:
         self.show_progress = show_progress
 
     def get_or_download_audio(
-        self, url: str, video_id: str, force_download: bool = False
+        self,
+        url: str,
+        video_id: str,
+        force_download: bool = False,
+        info: dict[str, Any] | None = None,
     ) -> tuple[Path, bool]:
-        """音声のパスと、今回ダウンロードしたかどうかを返す。"""
+        """音声のパスと、今回ダウンロードしたかどうかを返す。
+
+        info に取得済みの動画情報を渡すと、YouTube への問い合わせを1回減らせる。
+        """
         paths = VideoPaths(self.output_root, video_id)
 
         if paths.audio.exists() and not force_download:
@@ -49,7 +56,7 @@ class AudioCacheManager:
         paths.audio.unlink(missing_ok=True)
 
         try:
-            self._download(url, paths.audio_dir)
+            self._download(url, paths.audio_dir, info)
         except Exception as exc:
             raise AudioDownloadError(
                 "Audio download failed. Ensure yt-dlp and ffmpeg are installed."
@@ -61,7 +68,9 @@ class AudioCacheManager:
             )
         return paths.audio, True
 
-    def _download(self, url: str, audio_dir: Path) -> None:
+    def _download(
+        self, url: str, audio_dir: Path, info: dict[str, Any] | None
+    ) -> None:
         def on_progress(status: dict[str, Any]) -> None:
             if status.get("status") == "downloading":
                 total = status.get("total_bytes") or status.get("total_bytes_estimate")
@@ -92,4 +101,13 @@ class AudioCacheManager:
             ) as progress,
             yt_dlp.YoutubeDL(options) as ydl,
         ):
+            if info is not None:
+                try:
+                    # yt-dlp の --load-info-json と同じ手順で、取得済みの情報から始める
+                    ydl.process_ie_result(
+                        ydl.sanitize_info(info, remove_private_keys=True), download=True
+                    )
+                    return
+                except yt_dlp.utils.YoutubeDLError as exc:
+                    self.logger.info("Retrying with fresh video info: %s", exc)
             ydl.download([url])

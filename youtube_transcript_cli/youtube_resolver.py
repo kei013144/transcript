@@ -97,6 +97,7 @@ class YouTubeResolver:
             uploader=_as_optional_str(info.get("uploader")),
             upload_date=upload_date,
             language=normalized_language,
+            raw_info=info,
         )
 
     @staticmethod
