@@ -121,7 +121,6 @@ def main(argv: list[str] | None = None) -> int:
             device=args.whisper_device,
             compute_type=args.whisper_compute_type,
             show_progress=args.progress,
-            logger=logger,
         )
 
     service = TranscriptService(
