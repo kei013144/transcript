@@ -1,22 +1,22 @@
-"""Orchestration logic for the transcript generation pipeline."""
+"""URL から文字起こしファイルを作るまでの流れ。"""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from .audio_cache_manager import AudioCacheManager
 from .models import TranscriptResult, VideoMetadata
+from .paths import VideoPaths
 from .transcriber import Transcriber
 from .transcript_store import TranscriptStore
 from .youtube_resolver import YouTubeResolver
 
 
 class TranscriptService:
-    """Run end-to-end workflow from URL to stored transcript files."""
+    """動画情報の取得、音声の用意、文字起こし、保存を順に行う。"""
 
     def __init__(
         self,
@@ -29,8 +29,8 @@ class TranscriptService:
         self.resolver = resolver
         self.audio_cache = audio_cache
         self.transcript_store = transcript_store
+        # モデルの読み込みは重いので、必要になるまで生成しない
         self._transcriber_factory = transcriber_factory
-        self._transcriber: Transcriber | None = None
         self.logger = logger or logging.getLogger(__name__)
 
     def run(
@@ -40,130 +40,83 @@ class TranscriptService:
         force_transcribe: bool = False,
         prefer_captions: bool = False,
     ) -> dict[str, str]:
-        video_id = self.resolver.extract_video_id(url)
         video = self.resolver.fetch_metadata(url)
+        paths = self.transcript_store.paths(video.video_id)
 
-        if video.video_id != video_id:
-            self.logger.info(
-                "Resolved metadata video_id differs from URL video_id: %s -> %s",
-                video_id,
-                video.video_id,
-            )
-            video_id = video.video_id
-
-        audio_path, audio_downloaded_now = self.audio_cache.get_or_download_audio(
+        _, downloaded = self.audio_cache.get_or_download_audio(
             url=url,
-            video_id=video_id,
+            video_id=video.video_id,
             force_download=force_download,
             info=video.raw_info,
         )
 
-        paths = self.transcript_store.paths(video_id)
-        transcript_path = paths.transcript
-        segments_path = paths.segments
-        metadata_path = paths.metadata
-
-        transcript_cached = (
-            self.transcript_store.has_transcript_cache(video_id) and not force_transcribe
-        )
-
-        if transcript_cached:
-            self.logger.info("Transcript cache hit: %s", transcript_path)
-            if not metadata_path.exists():
+        if not force_transcribe and self.transcript_store.has_transcript_cache(
+            video.video_id
+        ):
+            self.logger.info("Transcript cache hit: %s", paths.transcript)
+            if not paths.metadata.exists():
                 self.transcript_store.save_metadata(
-                    video_id=video_id,
-                    metadata=self._build_metadata(
-                        video=video,
-                        audio_path=audio_path,
-                        transcript_path=transcript_path,
-                        segments_path=segments_path,
-                        source="cache",
-                        transcript_cached=True,
-                        audio_cached=not audio_downloaded_now,
-                    ),
+                    video.video_id,
+                    _build_metadata(video, paths, audio_cached=not downloaded),
                 )
-        else:
-            transcript_result = self._transcribe_with_fallback(
-                audio_path=audio_path,
-                language=video.language,
-                prefer_captions=prefer_captions,
-            )
-            full_text = _build_full_text(transcript_result)
-            self.transcript_store.save_transcript(
-                video_id=video_id,
-                transcript_text=full_text,
-                segments=transcript_result.segments,
-                metadata=self._build_metadata(
-                    video=video,
-                    audio_path=audio_path,
-                    transcript_path=transcript_path,
-                    segments_path=segments_path,
-                    source=transcript_result.source,
-                    transcript_cached=False,
-                    audio_cached=not audio_downloaded_now,
-                    language_override=transcript_result.language,
-                ),
-            )
+            return _build_output(paths)
 
-        return {
-            "video_id": video_id,
-            "audio_path": str(audio_path.resolve()),
-            "transcript_path": str(transcript_path.resolve()),
-            "segments_path": str(segments_path.resolve()),
-            "metadata_path": str(metadata_path.resolve()),
-        }
-
-    def _transcribe_with_fallback(
-        self, audio_path: Path, language: str | None, prefer_captions: bool
-    ) -> TranscriptResult:
         if prefer_captions:
             self.logger.info(
                 "--prefer-captions is enabled, but caption-based transcript is not implemented yet. Falling back to speech-to-text."
             )
-        return self._get_transcriber().transcribe(
-            audio_path=audio_path, language=language
+        result = self._transcriber_factory().transcribe(
+            audio_path=paths.audio, language=video.language
         )
+        self.transcript_store.save_transcript(
+            video_id=video.video_id,
+            transcript_text=_build_full_text(result),
+            segments=result.segments,
+            metadata=_build_metadata(
+                video, paths, audio_cached=not downloaded, result=result
+            ),
+        )
+        return _build_output(paths)
 
-    def _get_transcriber(self) -> Transcriber:
-        if self._transcriber is None:
-            self._transcriber = self._transcriber_factory()
-        return self._transcriber
 
-    @staticmethod
-    def _build_metadata(
-        video: VideoMetadata,
-        audio_path: Path,
-        transcript_path: Path,
-        segments_path: Path,
-        source: str,
-        transcript_cached: bool,
-        audio_cached: bool,
-        language_override: str | None = None,
-    ) -> dict[str, Any]:
-        now = datetime.now(timezone.utc).isoformat()
-        return {
-            "video_id": video.video_id,
-            "original_url": video.original_url,
-            "title": video.title,
-            "duration": video.duration,
-            "uploader": video.uploader,
-            "upload_date": video.upload_date,
-            "language": language_override or video.language,
-            "created_at": now,
-            "audio_path": str(audio_path.resolve()),
-            "transcript_path": str(transcript_path.resolve()),
-            "segments_path": str(segments_path.resolve()),
-            "source": source,
-            "cache": {
-                "audio_cached": audio_cached,
-                "transcript_cached": transcript_cached,
-            },
-        }
+def _build_output(paths: VideoPaths) -> dict[str, str]:
+    return {
+        "video_id": paths.video_id,
+        "audio_path": str(paths.audio.resolve()),
+        "transcript_path": str(paths.transcript.resolve()),
+        "segments_path": str(paths.segments.resolve()),
+        "metadata_path": str(paths.metadata.resolve()),
+    }
+
+
+def _build_metadata(
+    video: VideoMetadata,
+    paths: VideoPaths,
+    audio_cached: bool,
+    result: TranscriptResult | None = None,
+) -> dict[str, Any]:
+    """metadata.json の内容を作る。result がなければキャッシュ利用として記録する。"""
+    return {
+        "video_id": video.video_id,
+        "original_url": video.original_url,
+        "title": video.title,
+        "duration": video.duration,
+        "uploader": video.uploader,
+        "upload_date": video.upload_date,
+        "language": (result.language if result else None) or video.language,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "audio_path": str(paths.audio.resolve()),
+        "transcript_path": str(paths.transcript.resolve()),
+        "segments_path": str(paths.segments.resolve()),
+        "source": result.source if result else "cache",
+        "cache": {
+            "audio_cached": audio_cached,
+            "transcript_cached": result is None,
+        },
+    }
 
 
 def _build_full_text(result: TranscriptResult) -> str:
-    if result.segments:
-        joined = "\n".join(segment.text.strip() for segment in result.segments).strip()
-        if joined:
-            return joined
-    return result.text.strip()
+    # 1セグメント1行にする。セグメントがなければ全文をそのまま使う
+    lines = "\n".join(segment.text.strip() for segment in result.segments).strip()
+    return lines or result.text.strip()
