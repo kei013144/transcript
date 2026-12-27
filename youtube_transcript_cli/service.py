@@ -55,9 +55,10 @@ class TranscriptService:
             url=url, video_id=video_id, force_download=force_download
         )
 
-        transcript_path = self.transcript_store.transcript_path(video_id)
-        segments_path = self.transcript_store.segments_path(video_id)
-        metadata_path = self.transcript_store.metadata_path(video_id)
+        paths = self.transcript_store.paths(video_id)
+        transcript_path = paths.transcript
+        segments_path = paths.segments
+        metadata_path = paths.metadata
 
         transcript_cached = (
             self.transcript_store.has_transcript_cache(video_id) and not force_transcribe

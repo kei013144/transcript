@@ -10,6 +10,7 @@ from typing import Any
 import yt_dlp
 
 from .exceptions import AudioDownloadError
+from .paths import VideoPaths
 
 try:
     from tqdm import tqdm
@@ -27,29 +28,9 @@ class AudioCacheManager:
         show_progress: bool = True,
     ) -> None:
         self.output_root = output_root
-        self.youtube_root = self.output_root / "youtube"
         self.logger = logger or logging.getLogger(__name__)
         self.show_progress = show_progress
         self._progress_warning_emitted = False
-
-    def video_root(self, video_id: str) -> Path:
-        return self.youtube_root / video_id
-
-    def audio_dir(self, video_id: str) -> Path:
-        return self.video_root(video_id) / "audio"
-
-    def audio_path(self, video_id: str) -> Path:
-        return self.audio_dir(video_id) / "source.m4a"
-
-    def transcript_dir(self, video_id: str) -> Path:
-        return self.video_root(video_id) / "transcript"
-
-    def ensure_video_dirs(self, video_id: str) -> None:
-        self.audio_dir(video_id).mkdir(parents=True, exist_ok=True)
-        self.transcript_dir(video_id).mkdir(parents=True, exist_ok=True)
-
-    def has_audio_cache(self, video_id: str) -> bool:
-        return self.audio_path(video_id).exists()
 
     def get_or_download_audio(
         self, url: str, video_id: str, force_download: bool = False
@@ -60,8 +41,9 @@ class AudioCacheManager:
         Returns:
             tuple[path, downloaded_now]
         """
-        self.ensure_video_dirs(video_id)
-        target_path = self.audio_path(video_id)
+        paths = VideoPaths(self.output_root, video_id)
+        paths.audio_dir.mkdir(parents=True, exist_ok=True)
+        target_path = paths.audio
 
         if target_path.exists() and not force_download:
             self.logger.info("Audio cache hit: %s", target_path)
@@ -76,7 +58,7 @@ class AudioCacheManager:
                 "ffmpeg not found in PATH. Install ffmpeg before downloading audio."
             )
 
-        outtmpl = str(self.audio_dir(video_id) / "source.%(ext)s")
+        outtmpl = str(paths.audio_dir / "source.%(ext)s")
         progress_bar: Any | None = None
 
         if self.show_progress and tqdm is None and not self._progress_warning_emitted:
@@ -149,7 +131,7 @@ class AudioCacheManager:
         if target_path.exists():
             return target_path, True
 
-        candidates = sorted(self.audio_dir(video_id).glob("source.*"))
+        candidates = sorted(paths.audio_dir.glob("source.*"))
         if len(candidates) == 1 and candidates[0].suffix.lower() == ".m4a":
             candidates[0].replace(target_path)
             return target_path, True
