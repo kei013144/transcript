@@ -1,2 +1,1 @@
-"""YouTube transcript CLI package."""
-
+"""YouTube 文字起こし CLI のパッケージ。"""

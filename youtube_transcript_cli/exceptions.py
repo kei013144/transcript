@@ -1,22 +1,21 @@
-"""Custom exception types for the transcript CLI."""
+"""この CLI で使う例外。"""
 
 
 class TranscriptCliError(Exception):
-    """Base exception for all CLI related failures."""
+    """すべての例外の基底クラス。"""
 
 
 class InvalidYouTubeUrlError(TranscriptCliError):
-    """Raised when a URL cannot be parsed as a valid YouTube URL."""
+    """YouTube の URL として解釈できない。"""
 
 
 class VideoMetadataFetchError(TranscriptCliError):
-    """Raised when video metadata cannot be fetched."""
+    """動画情報を取得できない。"""
 
 
 class AudioDownloadError(TranscriptCliError):
-    """Raised when audio download or conversion fails."""
+    """音声のダウンロードまたは変換に失敗した。"""
 
 
 class TranscriptionError(TranscriptCliError):
-    """Raised when transcription fails."""
-
+    """文字起こしに失敗した。"""

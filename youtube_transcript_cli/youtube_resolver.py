@@ -1,4 +1,4 @@
-"""YouTube URL parsing and metadata resolution."""
+"""YouTube の URL 解析と動画情報の取得。"""
 
 from __future__ import annotations
 
@@ -12,13 +12,13 @@ from .models import VideoMetadata
 
 
 class YouTubeResolver:
-    """Resolve YouTube URL details and fetch metadata."""
+    """URL から video_id と動画情報を得る。"""
 
     _VIDEO_ID_PATTERN = re.compile(r"^[0-9A-Za-z_-]{11}$")
     _FALLBACK_ID_PATTERN = re.compile(r"(?:v=|/)([0-9A-Za-z_-]{11})(?:[?&#/]|$)")
 
     def extract_video_id(self, url: str) -> str:
-        """Extract YouTube video ID from a URL."""
+        """URL から video_id を取り出す。"""
         parsed = urlparse(url)
         if not parsed.scheme or not parsed.netloc:
             raise InvalidYouTubeUrlError(f"Invalid URL format: {url}")
@@ -58,7 +58,7 @@ class YouTubeResolver:
         )
 
     def fetch_metadata(self, url: str) -> VideoMetadata:
-        """Fetch video metadata with yt-dlp without downloading media."""
+        """動画本体をダウンロードせずに、動画情報だけを取得する。"""
         video_id = self.extract_video_id(url)
         ydl_opts = {
             "quiet": True,
@@ -83,12 +83,6 @@ class YouTubeResolver:
         duration = info.get("duration")
         parsed_duration = int(duration) if isinstance(duration, (int, float)) else None
 
-        language = info.get("language")
-        if isinstance(language, str):
-            normalized_language = language
-        else:
-            normalized_language = None
-
         return VideoMetadata(
             video_id=resolved_id,
             original_url=url,
@@ -96,13 +90,13 @@ class YouTubeResolver:
             duration=parsed_duration,
             uploader=_as_optional_str(info.get("uploader")),
             upload_date=upload_date,
-            language=normalized_language,
+            language=_as_optional_str(info.get("language")),
             raw_info=info,
         )
 
     @staticmethod
     def _normalize_upload_date(value: object) -> str | None:
-        """Convert YYYYMMDD into YYYY-MM-DD when possible."""
+        """YYYYMMDD を YYYY-MM-DD に変換する。"""
         if not isinstance(value, str) or len(value) != 8 or not value.isdigit():
             return _as_optional_str(value)
         return f"{value[0:4]}-{value[4:6]}-{value[6:8]}"
